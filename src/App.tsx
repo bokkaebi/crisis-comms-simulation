@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "motion/react";
+import Papa from "papaparse";
 import { 
   Mic2, 
   Users, 
@@ -82,7 +83,7 @@ const JOURNALISTS: Record<JournalistKey, Journalist> = {
   Marcus: { name: "Marcus Reed", org: "Public Audit Office", icon: Scale, description: "Methodical, focused on accountability and ethics." },
 };
 
-const PRESET_SCENARIOS = [
+const FALLBACK_SCENARIOS = [
   // Safety
   { title: "Seating Gallery Cracks", description: "Whistleblowers shared photos of cracks in the temporary seating galleries. Reassure the 25,000 attendees it is safe.", category: "Safety" },
   { title: "Barrier Collapse", description: "A crowd barrier collapsed during a rehearsal, causing a minor crush. Safety protocols are being questioned.", category: "Safety" },
@@ -155,6 +156,44 @@ export default function App() {
   const [isTyping, setIsTyping] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [evaluation, setEvaluation] = useState<any>(null);
+  const [presetScenarios, setPresetScenarios] = useState<{title: string, description: string, category: string}[]>(FALLBACK_SCENARIOS);
+  const [isLoadingScenarios, setIsLoadingScenarios] = useState(true);
+
+  useEffect(() => {
+    const csvUrl = import.meta.env.VITE_GOOGLE_SHEETS_CSV_URL;
+    if (!csvUrl) {
+      console.log("No CSV URL found, using fallback scenarios");
+      setIsLoadingScenarios(false);
+      return;
+    }
+
+    Papa.parse<{Category: string, Title: string, Description: string}>(csvUrl, {
+      download: true,
+      header: true,
+      skipEmptyLines: true,
+      complete: (results) => {
+        const parsed = results.data
+          .filter(row => row.Title && row.Description) // Filter empty rows
+          .map(row => ({
+            title: row.Title,
+            description: row.Description,
+            category: row.Category || 'Other'
+          }));
+        
+        if (parsed.length > 0) {
+          setPresetScenarios(parsed);
+        } else {
+          console.warn("CSV was empty or invalid, using fallbacks");
+        }
+        setIsLoadingScenarios(false);
+      },
+      error: (error) => {
+        console.error("Error parsing CSV:", error);
+        setIsLoadingScenarios(false);
+      }
+    });
+  }, []);
+
   const [userScenarios, setUserScenarios] = useState<{title: string, description: string}[]>(() => {
     try {
       const saved = localStorage.getItem('crisis_user_scenarios');
@@ -227,7 +266,7 @@ export default function App() {
     );
   };
 
-  const filteredScenarios = PRESET_SCENARIOS.filter(s => {
+  const filteredScenarios = presetScenarios.filter(s => {
     if (!userProfile.role) return true;
     const roleConfig = ROLES.find(r => r.id === userProfile.role);
     if (!roleConfig) return true;
@@ -656,7 +695,12 @@ export default function App() {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {filteredScenarios.map((s, i) => (
+                {isLoadingScenarios ? (
+                  <div className="col-span-full py-10 flex flex-col items-center justify-center text-zinc-500">
+                    <Loader2 className="w-8 h-8 animate-spin mb-4 text-orange-500" />
+                    <p>Loading latest scenarios from Google Sheets...</p>
+                  </div>
+                ) : filteredScenarios.map((s, i) => (
                   <button
                     key={i}
                     onClick={() => startSimulation(s.description)}
