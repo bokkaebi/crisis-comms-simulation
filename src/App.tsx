@@ -158,6 +158,11 @@ export default function App() {
   const [evaluation, setEvaluation] = useState<any>(null);
   const [presetScenarios, setPresetScenarios] = useState<{title: string, description: string, category: string}[]>(FALLBACK_SCENARIOS);
   const [isLoadingScenarios, setIsLoadingScenarios] = useState(true);
+  
+  const [activeDevelopments, setActiveDevelopments] = useState<{headline: string, body: string, urgency: string}[]>([]);
+  const [userTurns, setUserTurns] = useState(0);
+  const [isFetchingDevelopment, setIsFetchingDevelopment] = useState(false);
+
 
   useEffect(() => {
     const csvUrl = import.meta.env.VITE_GOOGLE_SHEETS_CSV_URL;
@@ -423,7 +428,7 @@ export default function App() {
     }
   };
 
-  const fetchResponse = async (chatHistory: Message[], journalist: JournalistKey, messageText: string, scenarioText: string) => {
+  const fetchResponse = async (chatHistory: Message[], journalist: JournalistKey, messageText: string, scenarioText: string, currentDevelopments: any[] = activeDevelopments) => {
     try {
       setIsTyping(true);
       const response = await fetch("/api/chat", {
@@ -433,7 +438,8 @@ export default function App() {
           scenario: scenarioText,
           history: chatHistory,
           currentJournalist: journalist,
-          userMessage: messageText
+          userMessage: messageText,
+          developments: currentDevelopments
         }),
       });
 
@@ -467,7 +473,9 @@ export default function App() {
     setPhase("interview");
     
     setHistory([]);
-    await fetchResponse([], "Sarah", "Begin the interview.", finalScenario);
+    setActiveDevelopments([]);
+    setUserTurns(0);
+    await fetchResponse([], "Sarah", "Begin the interview.", finalScenario, []);
   };
 
   const sendMessage = async (isTimeout = false) => {
@@ -491,6 +499,40 @@ export default function App() {
 
     const newHistory = [...history, { role: "user", text: currentMessage, metrics } as Message];
     setHistory(newHistory);
+    
+    const nextTurn = userTurns + 1;
+    setUserTurns(nextTurn);
+    
+    let currentDevelopments = activeDevelopments;
+    const shouldFetchFirst = nextTurn >= 3 && currentDevelopments.length === 0;
+    const shouldFetchSecond = nextTurn >= 6 && currentDevelopments.length === 1;
+    
+    if (shouldFetchFirst || shouldFetchSecond) {
+      setIsFetchingDevelopment(true);
+      try {
+        const res = await fetch("/api/developments", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            scenario,
+            history: newHistory,
+            existingDevelopments: currentDevelopments
+          }),
+        });
+        if (res.ok) {
+          const newDev = await res.json();
+          if (newDev.headline) {
+            currentDevelopments = [...currentDevelopments, newDev];
+            setActiveDevelopments(currentDevelopments);
+          }
+        }
+      } catch (e) {
+        console.error("Failed to fetch development", e);
+      } finally {
+        setIsFetchingDevelopment(false);
+      }
+    }
+
     setUserInput("");
     setIsTyping(true);
     setErrorMsg(null);
@@ -508,7 +550,7 @@ export default function App() {
     const nextJournalist = keys[Math.floor(Math.random() * keys.length)];
     setCurrentJournalist(nextJournalist);
 
-    await fetchResponse(newHistory, nextJournalist, currentMessage, scenario);
+    await fetchResponse(newHistory, nextJournalist, currentMessage, scenario, currentDevelopments);
   };
 
   const startEvaluation = async () => {
@@ -837,6 +879,36 @@ export default function App() {
                                <li>Own the decision-making</li>
                              </ul>
                           </div>
+
+                          <AnimatePresence>
+                            {activeDevelopments.length > 0 && (
+                              <motion.div 
+                                initial={{ opacity: 0, y: 20 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                className="space-y-3 pt-4 border-t border-white/10"
+                              >
+                                <h3 className="text-xs font-bold uppercase tracking-widest text-red-500 flex items-center gap-2">
+                                  <AlertCircle className="w-3 h-3 animate-pulse" /> Live Updates
+                                </h3>
+                                {activeDevelopments.map((dev, i) => (
+                                  <motion.div 
+                                    key={i}
+                                    initial={{ x: -20, opacity: 0 }}
+                                    animate={{ x: 0, opacity: 1 }}
+                                    transition={{ delay: 0.1 * i }}
+                                    className="p-3 bg-red-950/30 border border-red-500/20 rounded-lg space-y-2"
+                                  >
+                                    <h4 className="text-[11px] font-bold text-red-400 leading-tight">{dev.headline}</h4>
+                                    <p className="text-[10px] text-zinc-400 leading-relaxed">{dev.body}</p>
+                                    <span className="inline-block text-[8px] font-bold uppercase tracking-widest px-1.5 py-0.5 rounded bg-red-900/50 text-red-300">
+                                      {dev.urgency} Priority
+                                    </span>
+                                  </motion.div>
+                                ))}
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
+
                         </div>
                       </motion.div>
                     )}
